@@ -3,7 +3,8 @@ import test from 'node:test';
 import { classifyAqi, classifyQuake } from '../js/config.js';
 import { CITIES, CITY_BY_ID } from '../js/data/cities.js';
 import { coordsToLatLon, countWithinRadius, findNearest, formatCoord, haversineKm, latLonToCoords } from '../js/geo.js';
-import { parseFirmsCsv } from '../js/services/api.js';
+import { appendCacheBust, formatLocalDateTime, parseFirmsCsv } from '../js/services/api.js';
+import { formatCountdown } from '../js/ui/hud.js';
 import { safeHttpUrl } from '../js/ui/sanitize.js';
 
 test('latLonToCoords matches Three.js SphereGeometry UV landmarks', () => {
@@ -102,4 +103,16 @@ test('classifyAqi and classifyQuake handle edge values cleanly', () => {
   assert.equal(classifyQuake(3.2).label, '微震');
   assert.equal(classifyQuake(5.6).label, '中强震');
   assert.equal(classifyQuake(7.1).label, '强震');
+});
+
+test('appendCacheBust adds timestamp without corrupting existing query strings', () => {
+  assert.equal(appendCacheBust('https://example.com/a.json', 123), 'https://example.com/a.json?_=123');
+  assert.equal(appendCacheBust('https://example.com/a?x=1', 456), 'https://example.com/a?x=1&_=456');
+});
+
+test('formatCountdown and formatLocalDateTime format cleanly', () => {
+  assert.equal(formatCountdown(60000), '01:00');
+  assert.equal(formatCountdown(5100), '00:06');
+  assert.equal(formatCountdown(0), '00:00');
+  assert.ok(formatLocalDateTime('2026-12-22T15:00:00Z').length >= 10);
 });
