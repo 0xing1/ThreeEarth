@@ -133,8 +133,9 @@ ThreeEarth/
 │       ├── sanitize.js         # 协议校验与安全 DOM 工具
 │       ├── hud.js              # 实时时钟、数据源健康胶囊、aria-live 与可见性感知轮询
 │       └── panels.js           # 四标签抽屉、搜索筛选、详情卡片、悬停提示与设置弹窗
-├── assets/textures/            # 本地化地球漫反射/高光/法线/云层贴图
-├── assets/screenshots/           # 实拍验证截图
+├── assets/
+│   ├── screenshots/            # 实拍验证截图
+│   └── textures/               # 本地化地球漫反射/高光/法线/云层贴图
 ├── tests/core.test.mjs         # Node 原生单元测试
 ├── .nojekyll                   # GitHub Pages 静态直出
 └── LICENSE                     # MIT
