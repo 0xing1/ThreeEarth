@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#030712">
+  <meta name="description" content="ThreeEarth 是基于 WebGL 与 Three.js 的纯前端 3D 全球环境态势感知平台，支持实时地震、活跃山火、全球城市空气质量及任意点位环境速览。">
+  <title>ThreeEarth · 3D 全球环境态势感知平台</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <a href="#control-rail" class="skip-link visually-hidden">跳转到控制栏</a>
+
+  <!-- 3D Globe Stage -->
+  <main id="globe-stage" aria-label="三维地球主视图">
+    <div id="globe-viewport"></div>
+    <div id="label-overlay" aria-hidden="true"></div>
+  </main>
+
+  <!-- Brand & Telemetry Header -->
+  <header id="brand-hud">
+    <div class="brand-row">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/>
+        <ellipse cx="12" cy="12" rx="4.2" ry="9"/>
+        <path d="M3.6 9h16.8M3.6 15h16.8"/>
+      </svg>
+      <div>
+        <h1>ThreeEarth</h1>
+        <p class="brand-sub">3D 全球环境态势感知平台</p>
+      </div>
+    </div>
+    <div class="time-row">
+      <span id="current-time" class="mono">--</span>
+      <span class="time-sep" aria-hidden="true">·</span>
+      <span id="last-update" class="mono">等待同步</span>
+    </div>
+    <div id="source-health" class="health-row" aria-label="数据源状态"></div>
+  </header>
+
+  <!-- Loading Pill -->
+  <div id="loading-pill" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    正在同步全球环境数据…
+  </div>
+
+  <!-- Layer & View Controls -->
+  <nav id="control-rail" aria-label="图层与视图控制">
+    <div class="rail-group" aria-label="数据图层开关">
+      <button type="button" class="rail-btn" id="toggle-quake" data-layer-label="地震" aria-label="切换地震图层" title="地震图层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M2 12h4l2.5-6 4 12 2.5-6H22"/>
+        </svg>
+        <span>地震</span>
+      </button>
+      <button type="button" class="rail-btn" id="toggle-fire" data-layer-label="山火" aria-label="切换山火图层" title="山火图层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M12 22c4 0 7-3 7-7 0-4-3-6.5-4.5-10-1 2.2-2.5 3.3-3.5 4 0-3-1.5-5.5-3-7C6.8 6 5 9 5 15c0 4 3 7 7 7Z"/>
+        </svg>
+        <span>山火</span>
+      </button>
+      <button type="button" class="rail-btn" id="toggle-aqi" data-layer-label="空气质量" aria-label="切换空气质量图层" title="空气质量图层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5M3 12h15a2.5 2.5 0 1 1-2.5 2.5M3 16h8a2 2 0 1 1-2 2"/>
+        </svg>
+        <span>空气</span>
+      </button>
+      <button type="button" class="rail-btn" id="toggle-news" data-layer-label="演示简报" aria-label="切换演示简报图层" title="演示简报图层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Zm12 3h4v9a2 2 0 0 1-2 2h-2M8 9h4M8 13h4"/>
+        </svg>
+        <span>简报</span>
+      </button>
+      <button type="button" class="rail-btn" id="toggle-labels" aria-label="切换城市标注" title="城市标注">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 7V5h16v2M12 5v14M9 19h6"/>
+        </svg>
+        <span>标注</span>
+      </button>
+    </div>
+
+    <div class="rail-group" aria-label="视图与工具">
+      <button type="button" class="rail-btn" id="toggle-rotate" aria-label="暂停地球自动旋转" title="自动旋转（Space）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/>
+          <path d="M21 3v5h-5"/>
+        </svg>
+        <span id="rotate-btn-text">暂停</span>
+      </button>
+      <button type="button" class="rail-btn" id="reset-view" aria-label="重置地球视角" title="重置视角（R）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
+        </svg>
+        <span>重置</span>
+      </button>
+      <button type="button" class="rail-btn" id="refresh-all" aria-label="立即刷新数据" title="刷新数据">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>
+        </svg>
+        <span>刷新</span>
+      </button>
+      <button type="button" class="rail-btn" id="toggle-legend" aria-label="显示或隐藏图例" title="切换图例">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+        </svg>
+        <span>图例</span>
+      </button>
+      <button type="button" class="rail-btn" id="open-settings" aria-label="打开数据源与偏好设置" title="设置与说明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+        </svg>
+        <span>设置</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Bottom Telemetry & Legend -->
+  <div id="bottom-hud">
+    <div id="data-stats" aria-label="当前图层统计"></div>
+    <div id="legend" aria-label="图例说明">
+      <span class="legend-item"><i class="legend-dot" style="--dot:#f59e0b"></i>地震</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#fb923c"></i>山火</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#22c55e"></i>AQI 优</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#eab308"></i>良</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#f97316"></i>轻度</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#ef4444"></i>中度+</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#38bdf8"></i>演示简报</span>
+    </div>
+    <p class="hint-line">提示：点击地球任意位置可查询实时天气与邻近灾害</p>
+  </div>
+
+  <!-- Sidebar Drawer Trigger (top-right) -->
+  <button type="button" id="sidebar-toggle" aria-expanded="false" aria-controls="sidebar" aria-label="展开监测数据面板">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="3"/>
+      <path d="M14 4v16"/>
+    </svg>
+    <span>监测面板</span>
+  </button>
+
+  <!-- Collapsible Right Monitoring Drawer -->
+  <aside id="sidebar" aria-label="全球监测数据面板" aria-hidden="true">
+    <div class="sidebar-head">
+      <h2>监测面板</h2>
+      <button type="button" class="icon-close" id="sidebar-close" aria-label="收起监测面板">×</button>
+    </div>
+
+    <div class="search-wrap">
+      <label for="sidebar-search" class="visually-hidden">搜索城市、地点或简报标题</label>
+      <input type="search" id="sidebar-search" placeholder="搜索城市、地区或事件…" autocomplete="off">
+    </div>
+
+    <div class="tab-bar" role="tablist" aria-label="数据类别">
+      <button type="button" role="tab" id="tab-quake" data-tab-target="quake" aria-controls="panel-quake" aria-selected="true" tabindex="0">地震</button>
+      <button type="button" role="tab" id="tab-fire" data-tab-target="fire" aria-controls="panel-fire" aria-selected="false" tabindex="-1">山火</button>
+      <button type="button" role="tab" id="tab-aqi" data-tab-target="aqi" aria-controls="panel-aqi" aria-selected="false" tabindex="-1">空气</button>
+      <button type="button" role="tab" id="tab-news" data-tab-target="news" aria-controls="panel-news" aria-selected="false" tabindex="-1">简报</button>
+    </div>
+
+    <div class="sidebar-scroll">
+      <div id="panel-quake" role="tabpanel" aria-labelledby="tab-quake" data-tab-panel="quake">
+        <div id="quake-list" class="list-stack"></div>
+      </div>
+      <div id="panel-fire" role="tabpanel" aria-labelledby="tab-fire" data-tab-panel="fire" hidden>
+        <div id="fire-list" class="list-stack"></div>
+      </div>
+      <div id="panel-aqi" role="tabpanel" aria-labelledby="tab-aqi" data-tab-panel="aqi" hidden>
+        <div id="aqi-list"></div>
+      </div>
+      <div id="panel-news" role="tabpanel" aria-labelledby="tab-news" data-tab-panel="news" hidden>
+        <div id="news-tags" class="tag-row" aria-label="按主题筛选简报"></div>
+        <div id="news-list" class="list-stack"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Detail Inspector -->
+  <section id="info-panel" aria-label="点位与事件详情" hidden>
+    <div class="inspector-head">
+      <div class="inspector-title-wrap">
+        <span id="panel-icon" aria-hidden="true">⌖</span>
+        <h2 id="panel-title">详情</h2>
+        <span id="panel-badge" class="inline-badge" hidden></span>
+      </div>
+      <button type="button" class="icon-close" id="panel-close" aria-label="关闭详情面板">×</button>
+    </div>
+    <div id="panel-content" class="inspector-body"></div>
+    <div class="inspector-foot">
+      <span id="panel-meta"></span>
+      <a id="panel-link" href="#" target="_blank" rel="noopener noreferrer" hidden>查看来源</a>
+    </div>
+  </section>
+
+  <!-- Hover Tooltip -->
+  <div id="hover-tooltip" role="tooltip" hidden></div>
+
+  <!-- Live region for screen-reader feedback -->
+  <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Native Modal Settings & Transparency Dialog -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <form id="settings-form" method="dialog">
+      <div class="dialog-head">
+        <h1 id="settings-title">设置与数据源说明</h1>
+        <button type="submit" value="cancel" class="icon-close" aria-label="关闭设置">×</button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="setting-row">
+          <label class="checkbox-label" for="auto-refresh-toggle">
+            <input type="checkbox" id="auto-refresh-toggle" checked>
+            <span>每 5 分钟自动刷新实时数据（页面隐藏时暂停）</span>
+          </label>
+        </div>
+
+        <div class="setting-group">
+          <label for="firms-key-input">可选：NASA FIRMS API Key（仅保存在当前浏览器）</label>
+          <p id="firms-key-hint" class="field-hint">默认已接入免 Key 的 NASA EONET 活跃山火事件流；填入个人 FIRMS Key 可切换至 VIIRS 卫星热异常点 CSV。</p>
+          <div class="key-input-row">
+            <input type="password" id="firms-key-input" placeholder="留空则使用免 Key 的 NASA EONET" autocomplete="off" aria-describedby="firms-key-hint">
+            <button type="button" id="firms-key-clear" class="secondary-btn">清除</button>
+          </div>
+        </div>
+
+        <div class="meta-block">
+          <h2>数据源透明度</h2>
+          <ul>
+            <li><strong>地震（实时）</strong>：USGS Earthquake Hazards GeoJSON（过去 24 小时 M2.5+）</li>
+            <li><strong>山火（实时）</strong>：NASA EONET v3（免 Key），或可选自备 NASA FIRMS Key</li>
+            <li><strong>空气质量 / 任意点气象（实时）</strong>：Open-Meteo（免 Key）</li>
+            <li><strong>简报（演示）</strong>：内置结构化事件示例，外链指向 WMO / WHO / IEA 等官网</li>
+          </ul>
+        </div>
+
+        <div class="meta-block">
+          <h2>快捷键</h2>
+          <p class="shortcut-line"><kbd>Space</kbd> 暂停 / 恢复旋转 · <kbd>R</kbd> 重置视角 · <kbd>Esc</kbd> 关闭当前面板</p>
+        </div>
+      </div>
+
+      <div class="dialog-foot">
+        <button type="submit" value="cancel" class="secondary-btn">取消</button>
+        <button type="submit" value="save" class="primary-btn" autofocus>保存设置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
