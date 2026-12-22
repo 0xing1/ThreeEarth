@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#030712">
   <meta name="description" content="ThreeEarth 是基于 WebGL 与 Three.js 的纯前端 3D 全球环境态势感知平台，支持实时地震、活跃山火、全球城市空气质量及任意点位环境速览。">
   <title>ThreeEarth · 3D 全球环境态势感知平台</title>
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=2">
   <script type="importmap">
     {
       "imports": {
@@ -40,8 +40,8 @@
     </div>
     <div class="time-row">
       <span id="current-time" class="mono">--</span>
-      <span class="time-sep" aria-hidden="true">·</span>
       <span id="last-update" class="mono">等待同步</span>
+      <span id="refresh-countdown" class="mono refresh-pill">下次同步 01:00</span>
     </div>
     <div id="source-health" class="health-row" aria-label="数据源状态"></div>
   </header>
@@ -73,11 +73,11 @@
         </svg>
         <span>空气</span>
       </button>
-      <button type="button" class="rail-btn" id="toggle-news" data-layer-label="演示简报" aria-label="切换演示简报图层" title="演示简报图层">
+      <button type="button" class="rail-btn" id="toggle-news" data-layer-label="全球事件" aria-label="切换全球事件图层" title="全球事件图层">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Zm12 3h4v9a2 2 0 0 1-2 2h-2M8 9h4M8 13h4"/>
         </svg>
-        <span>简报</span>
+        <span>事件</span>
       </button>
       <button type="button" class="rail-btn" id="toggle-labels" aria-label="切换城市标注" title="城市标注">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -134,7 +134,7 @@
       <span class="legend-item"><i class="legend-dot" style="--dot:#eab308"></i>良</span>
       <span class="legend-item"><i class="legend-dot" style="--dot:#f97316"></i>轻度</span>
       <span class="legend-item"><i class="legend-dot" style="--dot:#ef4444"></i>中度+</span>
-      <span class="legend-item"><i class="legend-dot" style="--dot:#38bdf8"></i>演示简报</span>
+      <span class="legend-item"><i class="legend-dot" style="--dot:#38bdf8"></i>全球事件</span>
     </div>
     <p class="hint-line">提示：点击地球任意位置可查询实时天气与邻近灾害</p>
   </div>
@@ -164,11 +164,15 @@
       <button type="button" role="tab" id="tab-quake" data-tab-target="quake" aria-controls="panel-quake" aria-selected="true" tabindex="0">地震</button>
       <button type="button" role="tab" id="tab-fire" data-tab-target="fire" aria-controls="panel-fire" aria-selected="false" tabindex="-1">山火</button>
       <button type="button" role="tab" id="tab-aqi" data-tab-target="aqi" aria-controls="panel-aqi" aria-selected="false" tabindex="-1">空气</button>
-      <button type="button" role="tab" id="tab-news" data-tab-target="news" aria-controls="panel-news" aria-selected="false" tabindex="-1">简报</button>
+      <button type="button" role="tab" id="tab-news" data-tab-target="news" aria-controls="panel-news" aria-selected="false" tabindex="-1">事件</button>
     </div>
 
     <div class="sidebar-scroll">
       <div id="panel-quake" role="tabpanel" aria-labelledby="tab-quake" data-tab-panel="quake">
+        <div id="quake-sort" class="sort-row" role="group" aria-label="地震排序">
+          <button type="button" class="tag-chip is-active" data-sort="newest" aria-pressed="true">最新优先</button>
+          <button type="button" class="tag-chip" data-sort="mag" aria-pressed="false">震级优先</button>
+        </div>
         <div id="quake-list" class="list-stack"></div>
       </div>
       <div id="panel-fire" role="tabpanel" aria-labelledby="tab-fire" data-tab-panel="fire" hidden>
@@ -216,11 +220,16 @@
       </div>
 
       <div class="dialog-body">
-        <div class="setting-row">
+        <div class="setting-row setting-split">
           <label class="checkbox-label" for="auto-refresh-toggle">
             <input type="checkbox" id="auto-refresh-toggle" checked>
-            <span>每 5 分钟自动刷新实时数据（页面隐藏时暂停）</span>
+            <span>自动刷新实时数据</span>
           </label>
+          <select id="refresh-interval-select" aria-label="自动刷新周期">
+            <option value="60000">每 1 分钟</option>
+            <option value="120000">每 2 分钟</option>
+            <option value="300000">每 5 分钟</option>
+          </select>
         </div>
 
         <div class="setting-group">
@@ -235,10 +244,10 @@
         <div class="meta-block">
           <h2>数据源透明度</h2>
           <ul>
-            <li><strong>地震（实时）</strong>：USGS Earthquake Hazards GeoJSON（过去 24 小时 M2.5+）</li>
+            <li><strong>地震（实时 · 60s）</strong>：USGS GeoJSON（过去 24 小时全部地震 <code>all_day</code>，默认按最新排序）</li>
             <li><strong>山火（实时）</strong>：NASA EONET v3（免 Key），或可选自备 NASA FIRMS Key</li>
-            <li><strong>空气质量 / 任意点气象（实时）</strong>：Open-Meteo（免 Key）</li>
-            <li><strong>简报（演示）</strong>：内置结构化事件示例，外链指向 WMO / WHO / IEA 等官网</li>
+            <li><strong>全球事件（实时）</strong>：NASA EONET v3 强风暴 / 火山 / 洪水 / 海冰（离线回退演示简报）</li>
+            <li><strong>空气质量 / 任意点气象（实时）</strong>：Open-Meteo（免 Key，<code>timezone=auto</code> 本地时间）</li>
           </ul>
         </div>
 
@@ -255,6 +264,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=2"></script>
 </body>
 </html>

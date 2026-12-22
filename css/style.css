@@ -148,7 +148,7 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--border);
   backdrop-filter: blur(14px);
-  max-width: min(360px, calc(100vw - 130px));
+  max-width: min(410px, calc(100vw - 130px));
 }
 
 .brand-row {
@@ -183,9 +183,36 @@ html, body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 10px;
   font-size: 0.7rem;
   color: var(--text-muted);
+}
+
+.refresh-pill {
+  color: #7dd3fc;
+}
+
+.sort-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+
+.setting-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#refresh-interval-select {
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.78rem;
 }
 
 .health-row {
@@ -274,7 +301,7 @@ html, body {
 /* ===== Left Control Rail ===== */
 #control-rail {
   position: fixed;
-  top: 152px;
+  top: 158px;
   left: 16px;
   z-index: 20;
   display: flex;
