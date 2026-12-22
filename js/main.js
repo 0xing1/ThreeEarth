@@ -5,15 +5,15 @@
  */
 
 import * as THREE from 'three';
-import { CAMERA_CONFIG, STORAGE_KEYS } from './config.js';
+import { CAMERA_CONFIG, REFRESH_INTERVAL_MS, STORAGE_KEYS } from './config.js';
 import { coordsToLatLon, countWithinRadius, findNearest } from './geo.js';
 import { createGlobeScene } from './scene/globe.js';
 import { createLabelOverlay } from './scene/labels.js';
 import { createLayerManager } from './scene/layers.js';
 import {
-  fetchDemoNews,
   fetchEarthquakes,
   fetchGlobalAqi,
+  fetchGlobalEvents,
   fetchPointEnvironment,
   fetchWildfires,
 } from './services/api.js';
@@ -55,9 +55,11 @@ async function bootstrap() {
   const labelContainer = document.getElementById('label-overlay');
   const legendEl = document.getElementById('legend');
 
+  const savedInterval = Number(readStorage(STORAGE_KEYS.refreshIntervalMs, String(REFRESH_INTERVAL_MS)));
   let settings = {
     firmsApiKey: readStorage(STORAGE_KEYS.firmsKey, ''),
     autoRefresh: readStorage(STORAGE_KEYS.autoRefresh, '1') !== '0',
+    refreshIntervalMs: Number.isFinite(savedInterval) && savedInterval >= 60000 ? savedInterval : REFRESH_INTERVAL_MS,
     showLabels: readStorage(STORAGE_KEYS.showLabels, '1') !== '0',
   };
 
@@ -81,7 +83,7 @@ async function bootstrap() {
   const hud = createHudController({
     onRefresh: (opts) => refreshAllData(opts),
   });
-  hud.setAutoRefresh(settings.autoRefresh);
+  hud.setAutoRefresh(settings.autoRefresh, settings.refreshIntervalMs);
 
   function focusOnItem(item) {
     if (!item || !Number.isFinite(item.lat) || !Number.isFinite(item.lon)) return;
@@ -99,12 +101,14 @@ async function bootstrap() {
       labelOverlay.setSelectedId(null);
     },
     getSettings: () => settings,
-    onSaveSettings: ({ firmsApiKey, autoRefresh }) => {
+    onSaveSettings: ({ firmsApiKey, autoRefresh, refreshIntervalMs }) => {
       const keyChanged = firmsApiKey !== settings.firmsApiKey;
-      settings = { ...settings, firmsApiKey, autoRefresh };
+      const nextInterval = Number.isFinite(refreshIntervalMs) ? refreshIntervalMs : settings.refreshIntervalMs;
+      settings = { ...settings, firmsApiKey, autoRefresh, refreshIntervalMs: nextInterval };
       writeStorage(STORAGE_KEYS.firmsKey, firmsApiKey);
       writeStorage(STORAGE_KEYS.autoRefresh, autoRefresh ? '1' : '0');
-      hud.setAutoRefresh(autoRefresh);
+      writeStorage(STORAGE_KEYS.refreshIntervalMs, String(nextInterval));
+      hud.setAutoRefresh(autoRefresh, nextInterval);
       hud.announce('设置已保存');
       if (keyChanged) refreshAllData();
     },
@@ -203,72 +207,81 @@ async function bootstrap() {
   });
 
   // --- Data Refresh ---
+  let refreshing = false;
   async function refreshAllData({ silent = false } = {}) {
-    if (!silent) hud.setLoading(true);
+    if (refreshing) return;
+    refreshing = true;
+    hud.setLoading(true);
+    try {
+      const [quakeRes, fireRes, aqiRes, newsRes] = await Promise.all([
+        fetchEarthquakes(),
+        fetchWildfires(settings.firmsApiKey),
+        fetchGlobalAqi(),
+        fetchGlobalEvents(),
+      ]);
 
-    const newsRes = fetchDemoNews();
-    const [quakeRes, fireRes, aqiRes] = await Promise.all([
-      fetchEarthquakes(),
-      fetchWildfires(settings.firmsApiKey),
-      fetchGlobalAqi(),
-    ]);
+      latestData = {
+        quakes: quakeRes.items,
+        fires: fireRes.items,
+        aqi: aqiRes.items,
+        news: newsRes.items,
+      };
 
-    latestData = {
-      quakes: quakeRes.items,
-      fires: fireRes.items,
-      aqi: aqiRes.items,
-      news: newsRes.items,
-    };
+      layerMgr.renderQuakes(latestData.quakes);
+      layerMgr.renderFires(latestData.fires);
+      layerMgr.renderAqi(latestData.aqi);
+      layerMgr.renderNews(latestData.news);
 
-    layerMgr.renderQuakes(latestData.quakes);
-    layerMgr.renderFires(latestData.fires);
-    layerMgr.renderAqi(latestData.aqi);
-    layerMgr.renderNews(latestData.news);
+      labelOverlay.setLabels(
+        latestData.aqi.map((city) => ({
+          id: `city-${city.cityId}`,
+          layer: 'aqi',
+          lat: city.lat,
+          lon: city.lon,
+          text: city.name,
+          priority: city.priority,
+          dotColor: '#38bdf8',
+        }))
+      );
 
-    labelOverlay.setLabels(
-      latestData.aqi.map((city) => ({
-        id: `city-${city.cityId}`,
-        layer: 'aqi',
-        lat: city.lat,
-        lon: city.lon,
-        text: city.name,
-        priority: city.priority,
-        dotColor: '#38bdf8',
-      }))
-    );
+      panels.setData(latestData);
+      hud.updateSourceHealth({
+        quake: quakeRes,
+        fire: fireRes,
+        aqi: aqiRes,
+        news: newsRes,
+      });
+      hud.updateStats({
+        quake: quakeRes.totalCount,
+        fire: fireRes.totalCount,
+        aqi: aqiRes.totalCount,
+        news: newsRes.totalCount,
+      });
+      hud.markUpdated(Date.now());
 
-    panels.setData(latestData);
-    hud.updateSourceHealth({
-      quake: quakeRes,
-      fire: fireRes,
-      aqi: aqiRes,
-      news: newsRes,
-    });
-    hud.updateStats({
-      quake: quakeRes.totalCount,
-      fire: fireRes.totalCount,
-      aqi: aqiRes.totalCount,
-      news: newsRes.totalCount,
-    });
-    hud.markUpdated();
-    hud.setLoading(false);
+      if (!silent) {
+        hud.announce(`数据已更新：地震 ${quakeRes.totalCount} 条，山火 ${fireRes.totalCount} 条，空气质量 ${aqiRes.totalCount} 城，事件 ${newsRes.totalCount} 条`);
+      }
 
-    if (!silent) {
-      hud.announce(`数据已更新：地震 ${quakeRes.totalCount} 条，山火 ${fireRes.totalCount} 条，空气质量 ${aqiRes.totalCount} 城`);
+      // Signal readiness for automated visual verification
+      window.__THREEEARTH_READY__ = true;
+      window.__THREEEARTH_STATE__ = {
+        quakeCount: quakeRes.totalCount,
+        quakeStatus: quakeRes.status,
+        quakeNewestMs: quakeRes.items[0]?.time || null,
+        fireCount: fireRes.totalCount,
+        fireStatus: fireRes.status,
+        aqiCount: aqiRes.totalCount,
+        aqiStatus: aqiRes.status,
+        aqiSampleUpdated: aqiRes.items[0]?.updatedAt || '',
+        newsCount: newsRes.totalCount,
+        newsStatus: newsRes.status,
+        usedFallbackTexture: globe.usedFallbackTexture,
+      };
+    } finally {
+      refreshing = false;
+      hud.setLoading(false);
     }
-
-    // Signal readiness for automated visual verification
-    window.__THREEEARTH_READY__ = true;
-    window.__THREEEARTH_STATE__ = {
-      quakeCount: quakeRes.totalCount,
-      quakeStatus: quakeRes.status,
-      fireCount: fireRes.totalCount,
-      fireStatus: fireRes.status,
-      aqiCount: aqiRes.totalCount,
-      aqiStatus: aqiRes.status,
-      newsCount: newsRes.totalCount,
-      usedFallbackTexture: globe.usedFallbackTexture,
-    };
   }
 
   // --- Pointer Interactions (strictly bound to canvas + drag threshold) ---

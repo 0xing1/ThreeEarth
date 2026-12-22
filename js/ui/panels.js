@@ -53,12 +53,29 @@ export function createPanelsController({
   const firmsKeyInput = document.getElementById('firms-key-input');
   const firmsClearBtn = document.getElementById('firms-key-clear');
   const autoRefreshCheckbox = document.getElementById('auto-refresh-toggle');
+  const refreshIntervalSelect = document.getElementById('refresh-interval-select');
+  const quakeSortWrap = document.getElementById('quake-sort');
 
   let activeTab = 'quake';
   let activeNewsTag = 'all';
+  let quakeSortMode = 'newest';
   let searchQuery = '';
   let state = { quakes: [], fires: [], aqi: [], news: [] };
   let activeInspectorId = null;
+
+  if (quakeSortWrap) {
+    quakeSortWrap.querySelectorAll('button[data-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        quakeSortMode = btn.dataset.sort === 'mag' ? 'mag' : 'newest';
+        quakeSortWrap.querySelectorAll('button[data-sort]').forEach((b) => {
+          const active = b.dataset.sort === quakeSortMode;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        renderQuakeList();
+      });
+    });
+  }
 
   // --- Sidebar open/close & responsive body flag ---
   function setSidebarOpen(open) {
@@ -150,7 +167,10 @@ export function createPanelsController({
 
   function renderQuakeList() {
     const container = listContainers.quake;
-    const filtered = state.quakes.filter((q) => matchesQuery([q.place, `M${q.mag}`, q.source]));
+    const filtered = state.quakes
+      .filter((q) => matchesQuery([q.place, `M${q.mag}`, q.source]))
+      .slice()
+      .sort((a, b) => (quakeSortMode === 'mag' ? b.mag - a.mag : b.time - a.time));
     if (filtered.length === 0) {
       return renderEmptyState(container, searchQuery ? '没有匹配的地震记录。' : '暂无地震数据。');
     }
@@ -169,7 +189,7 @@ export function createPanelsController({
           'span',
           { className: 'list-main' },
           el('span', { className: 'list-title' }, q.place),
-          el('span', { className: 'list-sub' }, `震源 ${q.depth.toFixed(1)} km · ${relativeTime(q.time)}`)
+          el('span', { className: 'list-sub' }, `${relativeTime(q.time)} · 震源 ${q.depth.toFixed(1)} km`)
         )
       );
       container.appendChild(item);
@@ -185,6 +205,8 @@ export function createPanelsController({
     clearNode(container);
     filtered.forEach((f) => {
       const meta = f.magnitude || (f.brightness ? `亮温 ${f.brightness.toFixed(0)}K` : f.confidence);
+      const age = f.timeMs ? relativeTime(f.timeMs) : '';
+      const subParts = [age, meta || '热异常', formatCoord(f.lat, f.lon)].filter(Boolean).join(' · ');
       const item = el(
         'button',
         {
@@ -197,7 +219,7 @@ export function createPanelsController({
           'span',
           { className: 'list-main' },
           el('span', { className: 'list-title' }, f.title),
-          el('span', { className: 'list-sub' }, `${meta || '热异常'} · ${formatCoord(f.lat, f.lon)}`)
+          el('span', { className: 'list-sub' }, subParts)
         )
       );
       container.appendChild(item);
@@ -246,6 +268,10 @@ export function createPanelsController({
     clearNode(container);
     filtered.forEach((n) => {
       const color = TAG_COLORS[n.tag] || '#38bdf8';
+      const isLive = n.status === 'live';
+      const sub = isLive
+        ? `${n.timeMs ? relativeTime(n.timeMs) + ' · ' : ''}${n.city} · NASA EONET`
+        : `${n.city} · ${n.country} · 演示简报`;
       const item = el(
         'button',
         {
@@ -262,7 +288,7 @@ export function createPanelsController({
             el('span', { className: 'news-chip', style: { color, borderColor: `${color}66`, backgroundColor: `${color}1f` } }, n.tag),
             n.title
           ),
-          el('span', { className: 'list-sub' }, `${n.city} · ${n.country} · 演示简报`)
+          el('span', { className: 'list-sub' }, sub)
         )
       );
       container.appendChild(item);
@@ -375,25 +401,32 @@ export function createPanelsController({
         )
       );
       inspectorMeta.textContent = data.updatedAt
-        ? `${data.source} · ${data.updatedAt.slice(11)}`
+        ? `${data.source} · 当地 ${data.updatedAt.slice(11)}`
         : `来源：${data.source}`;
       inspectorLink.textContent = '查看 AQICN 站点';
     } else if (data.type === 'news') {
       const color = TAG_COLORS[data.tag] || '#38bdf8';
+      const isLive = data.status === 'live';
       inspectorIcon.textContent = '◆';
       inspectorIcon.style.color = color;
       inspectorTitle.textContent = data.title;
-      inspectorBadge.textContent = `${data.tag} · 演示`;
+      inspectorBadge.textContent = isLive ? `${data.tag} · 实时` : `${data.tag} · 演示`;
       inspectorBadge.style.color = color;
       inspectorBadge.style.borderColor = `${color}66`;
       inspectorBadge.hidden = false;
-      inspectorBody.append(
-        el('p', { className: 'inspector-lead' }, data.desc),
-        el('p', { className: 'inspector-note' }, '说明：该条简报为内置演示数据，用于展示全球事件标签与空间联动；外链指向对应权威机构官网。'),
-        el('div', { className: 'kv-grid' }, kvRow('关联城市', `${data.city} (${data.country})`), kvRow('地理坐标', formatCoord(data.lat, data.lon)))
-      );
-      inspectorMeta.textContent = `分类：${data.source || '演示简报'}`;
-      inspectorLink.textContent = '访问相关机构';
+      const bodyNodes = [el('p', { className: 'inspector-lead' }, data.desc)];
+      if (!isLive) {
+        bodyNodes.push(el('p', { className: 'inspector-note' }, '说明：当前为离线演示简报，网络恢复后将自动切换为 NASA EONET 实时事件流。'));
+      }
+      const rows = [
+        kvRow('事件类别', isLive ? data.city : `${data.city} (${data.country})`),
+        kvRow('地理坐标', formatCoord(data.lat, data.lon)),
+      ];
+      if (data.date) rows.push(kvRow('最近观测', `${data.date}${data.timeMs ? `（${relativeTime(data.timeMs)}）` : ''}`));
+      bodyNodes.push(el('div', { className: 'kv-grid' }, ...rows));
+      inspectorBody.append(...bodyNodes);
+      inspectorMeta.textContent = `来源：${data.source || 'NASA EONET'}`;
+      inspectorLink.textContent = isLive ? '查看官方事件' : '访问相关机构';
     } else if (data.type === 'point') {
       inspectorIcon.textContent = '⌖';
       inspectorIcon.style.color = '#7dd3fc';
@@ -467,6 +500,9 @@ export function createPanelsController({
     const current = getSettings();
     firmsKeyInput.value = current.firmsApiKey || '';
     autoRefreshCheckbox.checked = Boolean(current.autoRefresh);
+    if (refreshIntervalSelect) {
+      refreshIntervalSelect.value = String(current.refreshIntervalMs || 60000);
+    }
     settingsDialog.showModal();
   }
 
@@ -481,6 +517,7 @@ export function createPanelsController({
     onSaveSettings({
       firmsApiKey: firmsKeyInput.value.trim(),
       autoRefresh: autoRefreshCheckbox.checked,
+      refreshIntervalMs: refreshIntervalSelect ? Number(refreshIntervalSelect.value) : 60000,
     });
   });
 

@@ -28,12 +28,18 @@ export const CAMERA_CONFIG = Object.freeze({
   focusDistance: 7.4,
 });
 
-export const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+export const REFRESH_INTERVAL_MS = 60 * 1000;
+export const REFRESH_INTERVAL_OPTIONS = Object.freeze([
+  { value: 60 * 1000, label: '每 1 分钟' },
+  { value: 2 * 60 * 1000, label: '每 2 分钟' },
+  { value: 5 * 60 * 1000, label: '每 5 分钟' },
+]);
 export const FETCH_TIMEOUT_MS = 9000;
 
 export const API_ENDPOINTS = Object.freeze({
-  usgsQuakes: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson',
+  usgsQuakes: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson',
   nasaEonetFires: 'https://eonet.gsfc.nasa.gov/api/v3/events?category=wildfires&status=open&limit=40',
+  nasaEonetEvents: 'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&days=30&limit=50',
   openMeteoAqi: 'https://air-quality-api.open-meteo.com/v1/air-quality',
   openMeteoWeather: 'https://api.open-meteo.com/v1/forecast',
   firmsBase: 'https://firms.modaps.eosdis.nasa.gov/api/area/csv',
@@ -42,6 +48,7 @@ export const API_ENDPOINTS = Object.freeze({
 export const STORAGE_KEYS = Object.freeze({
   firmsKey: 'threeearth.firmsApiKey',
   autoRefresh: 'threeearth.autoRefresh',
+  refreshIntervalMs: 'threeearth.refreshIntervalMs',
   showLabels: 'threeearth.showLabels',
 });
 
@@ -67,9 +74,27 @@ export function classifyQuake(mag) {
   return { label: '微震', color: '#facc15', hex: 0xfacc15 };
 }
 
-export const NEWS_TAGS = Object.freeze(['all', '气候', '地震', '能源', '公共卫生', '经济', '科技']);
+export const NEWS_TAGS = Object.freeze(['all', '风暴', '山火', '火山', '洪水', '海冰', '气候', '地震', '能源', '公共卫生', '经济', '科技']);
+
+export const EONET_CATEGORY_MAP = Object.freeze({
+  wildfires: { tag: '山火', label: '山火事件', color: '#fb923c' },
+  severeStorms: { tag: '风暴', label: '强风暴 / 气旋', color: '#38bdf8' },
+  volcanoes: { tag: '火山', label: '火山活动', color: '#f43f5e' },
+  floods: { tag: '洪水', label: '洪涝灾害', color: '#60a5fa' },
+  seaLakeIce: { tag: '海冰', label: '海冰 / 冰山', color: '#67e8f9' },
+  drought: { tag: '气候', label: '干旱异常', color: '#fbbf24' },
+  dustHaze: { tag: '气候', label: '沙尘 / 烟霾', color: '#d97706' },
+  landslides: { tag: '地震', label: '滑坡灾害', color: '#f59e0b' },
+  tempExtremes: { tag: '气候', label: '极端温度', color: '#fb7185' },
+  earthquakes: { tag: '地震', label: '地震事件', color: '#f59e0b' },
+});
 
 export const TAG_COLORS = Object.freeze({
+  风暴: '#38bdf8',
+  山火: '#fb923c',
+  火山: '#f43f5e',
+  洪水: '#60a5fa',
+  海冰: '#67e8f9',
   气候: '#38bdf8',
   地震: '#f59e0b',
   能源: '#34d399',

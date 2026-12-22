@@ -6,6 +6,7 @@
 
 import {
   API_ENDPOINTS,
+  EONET_CATEGORY_MAP,
   FETCH_TIMEOUT_MS,
   WMO_WEATHER_LABELS,
 } from '../config.js';
@@ -13,16 +14,35 @@ import { CITIES } from '../data/cities.js';
 import { DEMO_NEWS } from '../data/news-demo.js';
 import { safeHttpUrl } from '../ui/sanitize.js';
 
-export async function fetchWithTimeout(url, { timeoutMs = FETCH_TIMEOUT_MS, responseType = 'json' } = {}) {
+export function appendCacheBust(url, nowMs = Date.now()) {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_=${nowMs}`;
+}
+
+export async function fetchWithTimeout(url, { timeoutMs = FETCH_TIMEOUT_MS, responseType = 'json', cacheBust = true } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestUrl = cacheBust ? appendCacheBust(url) : url;
   try {
-    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    const res = await fetch(requestUrl, { signal: controller.signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return responseType === 'text' ? await res.text() : await res.json();
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function formatLocalDateTime(isoOrMs) {
+  if (!isoOrMs) return '';
+  const dt = new Date(isoOrMs);
+  if (Number.isNaN(dt.getTime())) return String(isoOrMs);
+  return dt.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 /**
@@ -153,10 +173,21 @@ export async function fetchEarthquakes() {
         };
       })
       .filter(Boolean)
-      .sort((a, b) => b.mag - a.mag);
+      .sort((a, b) => b.time - a.time);
 
     if (quakes.length === 0) throw new Error('Empty USGS response');
-    return { items: quakes.slice(0, 60), totalCount: quakes.length, status: 'live', source: 'USGS' };
+    // Keep freshest 60 plus any significant M4.0+ events so both recency and hazard severity stay visible
+    const picked = new Map();
+    quakes.slice(0, 55).forEach((q) => picked.set(q.id, q));
+    quakes.filter((q) => q.mag >= 4.0).slice(0, 35).forEach((q) => picked.set(q.id, q));
+    const items = Array.from(picked.values()).sort((a, b) => b.time - a.time);
+    return {
+      items,
+      totalCount: quakes.length,
+      generatedAt: Number(json?.metadata?.generated) || Date.now(),
+      status: 'live',
+      source: 'USGS (24h 实时)',
+    };
   } catch (err) {
     console.warn('[ThreeEarth] USGS earthquakes fallback:', err?.message || err);
     const fallback = buildFallbackQuakes();
@@ -190,12 +221,14 @@ export async function fetchWildfires(firmsApiKey = '') {
         const pt = getGeometryPoint(ev.geometry);
         if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) return null;
         const srcUrl = safeHttpUrl(ev?.sources?.[0]?.url) || safeHttpUrl(ev.link) || 'https://eonet.gsfc.nasa.gov/';
+        const ts = pt.date ? Date.parse(pt.date) : NaN;
         return {
           id: String(ev.id || `fire-${pt.lat}-${pt.lon}`),
           title: String(ev.title || '活跃火点事件'),
           lat: pt.lat,
           lon: pt.lon,
-          date: pt.date ? String(pt.date).slice(0, 16).replace('T', ' ') + ' UTC' : '',
+          timeMs: Number.isFinite(ts) ? ts : null,
+          date: Number.isFinite(ts) ? formatLocalDateTime(ts) : '',
           magnitude: Number.isFinite(pt.mag) ? `${pt.mag} ${pt.unit || ''}`.trim() : null,
           brightness: null,
           confidence: 'EONET 认证事件',
@@ -203,7 +236,8 @@ export async function fetchWildfires(firmsApiKey = '') {
           url: srcUrl,
         };
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .sort((a, b) => (b.timeMs || 0) - (a.timeMs || 0));
 
     if (items.length === 0) throw new Error('Empty EONET events');
     return { items, totalCount: items.length, status: 'live', source: 'NASA EONET' };
@@ -226,7 +260,7 @@ export async function fetchGlobalAqi() {
       chunks.map((chunk) => {
         const lats = chunk.map((c) => c.lat).join(',');
         const lons = chunk.map((c) => c.lon).join(',');
-        const url = `${API_ENDPOINTS.openMeteoAqi}?latitude=${lats}&longitude=${lons}&current=us_aqi,pm2_5,pm10`;
+        const url = `${API_ENDPOINTS.openMeteoAqi}?latitude=${lats}&longitude=${lons}&current=us_aqi,pm2_5,pm10&timezone=auto`;
         return fetchWithTimeout(url);
       })
     );
@@ -250,7 +284,8 @@ export async function fetchGlobalAqi() {
           aqi: hasLive ? Math.round(aqi) : city.baseAqi,
           pm25: Number.isFinite(pm25) ? Number(pm25.toFixed(1)) : city.pm25,
           pm10: Number.isFinite(pm10) ? Number(pm10.toFixed(1)) : city.pm10,
-          updatedAt: cur?.time ? String(cur.time).replace('T', ' ') + ' UTC' : '',
+          updatedAt: cur?.time ? String(cur.time).replace('T', ' ') : '',
+          timezone: rows[idx]?.timezone || '本地时间',
           source: hasLive ? 'Open-Meteo' : '基准示例',
           status: hasLive ? 'live' : 'fallback',
           url: `https://aqicn.org/city/${encodeURIComponent(city.id)}/`,
@@ -264,6 +299,50 @@ export async function fetchGlobalAqi() {
     console.warn('[ThreeEarth] Open-Meteo AQI fallback:', err?.message || err);
     const fallback = buildFallbackAqi();
     return { items: fallback, totalCount: fallback.length, status: 'fallback', source: '基准示例' };
+  }
+}
+
+export async function fetchGlobalEvents() {
+  try {
+    const json = await fetchWithTimeout(API_ENDPOINTS.nasaEonetEvents);
+    const events = Array.isArray(json?.events) ? json.events : [];
+    const items = events
+      .map((ev) => {
+        const pt = getGeometryPoint(ev.geometry);
+        if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) return null;
+        const catId = ev?.categories?.[0]?.id || '';
+        const catMeta = EONET_CATEGORY_MAP[catId] || { tag: '气候', label: ev?.categories?.[0]?.title || '环境事件', color: '#38bdf8' };
+        const ts = pt.date ? Date.parse(pt.date) : NaN;
+        const srcUrl = safeHttpUrl(ev?.sources?.[0]?.url) || safeHttpUrl(ev.link) || 'https://eonet.gsfc.nasa.gov/';
+        return {
+          id: String(ev.id || `ev-${pt.lat}-${pt.lon}`),
+          city: catMeta.label,
+          country: '全球监测',
+          tag: catMeta.tag,
+          lat: pt.lat,
+          lon: pt.lon,
+          timeMs: Number.isFinite(ts) ? ts : null,
+          date: Number.isFinite(ts) ? formatLocalDateTime(ts) : '',
+          title: String(ev.title || '全球环境事件'),
+          desc: `类型：${catMeta.label}${Number.isFinite(pt.mag) ? ` · 观测强度 ${pt.mag} ${pt.unit || ''}`.trim() : ''} · 最近观测：${Number.isFinite(ts) ? formatLocalDateTime(ts) : '近期'}`,
+          source: 'NASA EONET',
+          status: 'live',
+          url: srcUrl,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.timeMs || 0) - (a.timeMs || 0));
+
+    if (items.length === 0) throw new Error('Empty EONET events');
+    return { items, totalCount: items.length, status: 'live', source: 'NASA EONET' };
+  } catch (err) {
+    console.warn('[ThreeEarth] NASA EONET events fallback to demo briefings:', err?.message || err);
+    return {
+      items: DEMO_NEWS.map((item) => ({ ...item, status: 'demo' })),
+      totalCount: DEMO_NEWS.length,
+      status: 'demo',
+      source: '演示简报',
+    };
   }
 }
 
@@ -282,8 +361,8 @@ export function fetchDemoNews() {
 export async function fetchPointEnvironment(lat, lon) {
   const latStr = lat.toFixed(4);
   const lonStr = lon.toFixed(4);
-  const wxUrl = `${API_ENDPOINTS.openMeteoWeather}?latitude=${latStr}&longitude=${lonStr}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`;
-  const aqUrl = `${API_ENDPOINTS.openMeteoAqi}?latitude=${latStr}&longitude=${lonStr}&current=us_aqi,pm2_5,pm10`;
+  const wxUrl = `${API_ENDPOINTS.openMeteoWeather}?latitude=${latStr}&longitude=${lonStr}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto`;
+  const aqUrl = `${API_ENDPOINTS.openMeteoAqi}?latitude=${latStr}&longitude=${lonStr}&current=us_aqi,pm2_5,pm10&timezone=auto`;
 
   const [wxRes, aqRes] = await Promise.allSettled([
     fetchWithTimeout(wxUrl, { timeoutMs: 6500 }),
